@@ -4,16 +4,16 @@
  * Wiring:
  *   - ESP32: connect a piezo buzzer or small speaker between OUTPUT_PIN and GND.
  *     A small driver (transistor + resistor) helps if your speaker draws current.
- *   - AVR (Uno/Nano): same, between OUTPUT_PIN and GND.
  *
  * The receiver can be either:
  *   - another ESP32 running BasicReceive.ino
- *   - the browser JS demo (ultrasonic-transfer-v2.html) — it's wire-compatible.
+ *   - the browser demo https://p.projesayfam.com/ultrasonic-transfer.html
+ *     or the Send By Sound app https://sbs.kaffesoftware.com (protocol v3).
  */
 
 #include <UltrasonicComm.h>
 
-constexpr int OUTPUT_PIN = 25;  // any PWM-capable pin on ESP32; e.g. 9 on Uno
+constexpr int OUTPUT_PIN = 25;  // any PWM-capable pin on ESP32
 
 UltrasonicTx tx(OUTPUT_PIN);
 

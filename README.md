@@ -1,31 +1,47 @@
 # UltrasonicComm
 
-Data transmission over inaudible (18–20 kHz) ultrasonic sound for ESP32 and
-AVR Arduino boards. Wire-compatible with the companion browser JS library —
-an ESP32 can talk to a laptop browser tab and vice versa.
+Data transmission over inaudible (18–20 kHz) ultrasonic sound for ESP32
+boards. Speaks protocol v3, like the browser demo
+(https://p.projesayfam.com/ultrasonic-transfer.html) and the Send By Sound app
+(https://sbs.kaffesoftware.com), so an ESP32 can talk to a browser tab and vice
+versa.
 
-## Protocol
+## Protocol v3
 
-4-FSK in 16 tones, with start/end markers and an 8-bit XOR checksum:
+16-FSK (16 tones, 4 bits per symbol) with start/end markers and a CRC-16:
 
-| Element            | Frequency / Duration                |
-|--------------------|-------------------------------------|
-| START marker       | 18 000 Hz · 300 ms                  |
-| Data symbols (16)  | 18 400 – 19 900 Hz · 150 ms each    |
-| CRC (XOR of bytes) | 2 nibbles (300 ms)                  |
-| END marker         | 18 200 Hz · 300 ms                  |
+| Element              | Frequency / Duration                |
+|----------------------|-------------------------------------|
+| START marker         | 18 000 Hz · 300 ms                  |
+| Data symbols (16)    | 18 400 – 19 900 Hz · 150 ms each    |
+| CRC-16/CCITT-FALSE   | 4 nibbles, high first (600 ms)      |
+| END marker           | 18 300 Hz · 300 ms                  |
 
-Frame layout: `[START] [hi-nibble lo-nibble ...] [crc-hi crc-lo] [END]`
+Frame layout: `[START] [hi-nibble lo-nibble ...] [crc15..12 crc11..8 crc7..4 crc3..0] [END]`
 
 Approx. throughput: ~27 bps. Slow but robust under typical room noise.
+
+### Upgrading from 1.x (protocol v2)
+
+v2 frames carried an XOR byte (2 nibbles) and ended on 18 200 Hz. The XOR byte
+misses errors that repeat: in a reverberant room every `a` can be read as `f`
+and the frame still checks out. 2.0 sends v3 only. Its receiver still accepts
+v2 frames, and v2 receivers ignore v3 frames, because they do not know the new
+END tone. The callback's `crcOk` is the CRC-16 for v3 frames and the XOR byte
+for v2 frames.
 
 ## Hardware
 
 ### Transmitter
 
-| Pin role | ESP32          | AVR (Uno/Nano)  |
-|----------|----------------|-----------------|
-| Output   | Any PWM GPIO   | Any digital pin |
+| Pin role | ESP32          |
+|----------|----------------|
+| Output   | Any PWM GPIO   |
+
+AVR boards (Uno/Nano) compile, but cannot transmit this protocol: `tone()` on a
+16 MHz AVR rounds 18–20 kHz to about five frequencies (18 000 Hz comes out as
+18 182 Hz, 18 400 and 18 500 Hz both as 18 519 Hz), far coarser than the 100 Hz
+tone grid.
 
 Drive a small piezo or speaker. A series resistor (100–470 Ω) is fine for
 small piezos. For louder/larger speakers use a transistor or audio amplifier
@@ -111,8 +127,10 @@ tx.setSymbolDuration(200);
 rx.setSymbolDuration(200);
 
 // Move band lower if your speakers can't do 18 kHz cleanly
-tx.setBaseFreq(16400);  tx.setStartFreq(16000);  tx.setEndFreq(16200);
-rx.setBaseFreq(16400);  rx.setStartFreq(16000);  rx.setEndFreq(16200);
+// (the browser apps use the default band only)
+tx.setBaseFreq(16400);  tx.setStartFreq(16000);  tx.setEndFreq(16300);
+rx.setBaseFreq(16400);  rx.setStartFreq(16000);  rx.setEndFreq(16300);
+rx.setLegacyEndFreq(16200);
 
 // Stricter detection (less false-positives, may miss weak signals)
 rx.setPeakRatio(8.0f);  // default 5.0
@@ -120,8 +138,9 @@ rx.setPeakRatio(8.0f);  // default 5.0
 
 ## Browser interop
 
-The companion file `ultrasonic-transfer-v2.html` (JS, browser) uses the same
-wire format. You can:
+The browser demo (https://p.projesayfam.com/ultrasonic-transfer.html) and the
+Send By Sound app (https://sbs.kaffesoftware.com) speak the same protocol v3.
+You can:
 
 - Send from browser → ESP32 receives and prints to Serial.
 - Send from ESP32 → browser tab decodes and displays.

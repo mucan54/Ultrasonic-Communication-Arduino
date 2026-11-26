@@ -100,7 +100,7 @@ void UltrasonicRx::drainI2S() {
 
 int UltrasonicRx::findPeak(float& outFreqHz) {
   const float binWidth = (float)SAMPLE_RATE / FFT_SIZE;
-  const float minF = (float)min(_startFreq, _endFreq) - (float)_freqStep;
+  const float minF = (float)min(_startFreq, min(_endFreq, _legacyEndFreq)) - (float)_freqStep;
   const float maxF = (float)_baseFreq + 16.0f * _freqStep + _freqStep;
   int minB = max(1, (int)(minF / binWidth));
   int maxB = min((int)(FFT_SIZE / 2 - 2), (int)(maxF / binWidth + 1));
@@ -141,6 +141,7 @@ int UltrasonicRx::classify(float freqHz) {
   const float half = (float)_freqStep / 2.0f;
   if (fabsf(freqHz - (float)_startFreq) < half) return 16; // START
   if (fabsf(freqHz - (float)_endFreq)   < half) return 17; // END
+  if (fabsf(freqHz - (float)_legacyEndFreq) < half) return 18; // v2 END
 
   int idx = (int)roundf((freqHz - (float)_baseFreq) / (float)_freqStep);
   if (idx >= 0 && idx < 16) {
@@ -221,7 +222,7 @@ void UltrasonicRx::tallyFor(uint32_t nowMs, int sym) {
 void UltrasonicRx::commitSlot() {
   int best = -1;
   uint16_t bestN = 0;
-  for (int i = 0; i < 18; i++) {
+  for (int i = 0; i < 19; i++) {
     if (_tally[i] > bestN) {
       bestN = _tally[i];
       best = i;
@@ -241,8 +242,8 @@ void UltrasonicRx::commitSlot() {
   }
   _emptySlots = 0;
 
-  if (best == 17) {        // END
-    emitMessage();
+  if (best == 17 || best == 18) {  // END (v3) or v2 END
+    emitMessage(best == 17 ? 3 : 2);
     resetState();
   } else if (best != 16) { // not START
     if (_symbolCount < MAX_SYMBOLS) {
@@ -251,22 +252,31 @@ void UltrasonicRx::commitSlot() {
   }
 }
 
-void UltrasonicRx::emitMessage() {
+void UltrasonicRx::emitMessage(uint8_t version) {
   if (!_callback) return;
-  if (_symbolCount < 2 || (_symbolCount % 2) != 0) return;
+  // v3 ends with 4 CRC-16 nibbles, v2 with 2 XOR nibbles.
+  const uint16_t checkLen = version == 3 ? 4 : 2;
+  if (_symbolCount < checkLen || (_symbolCount % 2) != 0) return;
 
-  uint16_t dataLen = (_symbolCount - 2) / 2;  // exclude CRC nibbles
+  uint16_t dataLen = (_symbolCount - checkLen) / 2;
   uint8_t data[MAX_SYMBOLS / 2];
 
   for (uint16_t i = 0; i < dataLen; i++) {
     data[i] = (uint8_t)((_symbols[i * 2] << 4) | _symbols[i * 2 + 1]);
   }
-  uint8_t recvCrc = (uint8_t)((_symbols[_symbolCount - 2] << 4) | _symbols[_symbolCount - 1]);
+  const uint8_t* check = &_symbols[_symbolCount - checkLen];
 
-  uint8_t calcCrc = 0;
-  for (uint16_t i = 0; i < dataLen; i++) calcCrc ^= data[i];
+  bool ok;
+  if (version == 3) {
+    uint16_t recvCrc = (uint16_t)((check[0] << 12) | (check[1] << 8) | (check[2] << 4) | check[3]);
+    ok = recvCrc == uc_crc16(data, dataLen);
+  } else {
+    uint8_t calc = 0;
+    for (uint16_t i = 0; i < dataLen; i++) calc ^= data[i];
+    ok = (uint8_t)((check[0] << 4) | check[1]) == calc;
+  }
 
-  _callback(data, dataLen, recvCrc == calcCrc);
+  _callback(data, dataLen, ok);
 }
 
 void UltrasonicRx::resetState() {
